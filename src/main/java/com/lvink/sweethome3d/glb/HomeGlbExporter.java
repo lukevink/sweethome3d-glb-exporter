@@ -1,0 +1,385 @@
+package com.lvink.sweethome3d.glb;
+
+import com.eteks.sweethome3d.j3d.HomePieceOfFurniture3D;
+import com.eteks.sweethome3d.j3d.OBJWriter;
+import com.eteks.sweethome3d.j3d.Wall3D;
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeDoorOrWindow;
+import com.eteks.sweethome3d.model.HomeFurnitureGroup;
+import com.eteks.sweethome3d.model.HomeLight;
+import com.eteks.sweethome3d.model.HomeObject;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.Level;
+import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.Wall;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class HomeGlbExporter {
+  private final Home home;
+  private final ExportOptions options;
+
+  public HomeGlbExporter(Home home) {
+    this(home, ExportOptions.DEFAULT);
+  }
+
+  public HomeGlbExporter(Home home, ExportOptions options) {
+    this.home = home;
+    this.options = options != null ? options : ExportOptions.DEFAULT;
+  }
+
+  public void export(File output) throws IOException {
+    File tempDir = createTempDirectory();
+    try {
+      GltfScene scene = new GltfScene();
+      int rootNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name(nonEmpty(home.getName(), "Sweet Home 3D"))
+          .extra("type", "home"));
+
+      int roomsNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("rooms")
+          .extra("type", "roomCollection"));
+      scene.addChild(rootNode, roomsNode);
+      int floorsNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("floors")
+          .extra("type", "floorCollection"));
+      scene.addChild(rootNode, floorsNode);
+      int ceilingsNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("ceilings")
+          .extra("type", "ceilingCollection"));
+      scene.addChild(rootNode, ceilingsNode);
+      exportRooms(scene, roomsNode, floorsNode, ceilingsNode, tempDir);
+
+      int wallsNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("walls")
+          .extra("type", "wallCollection"));
+      scene.addChild(rootNode, wallsNode);
+      exportWalls(scene, wallsNode, tempDir);
+
+      Map<HomePieceOfFurniture, Integer> exported = new HashMap<HomePieceOfFurniture, Integer>();
+      int doorsNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("doors")
+          .extra("type", "doorCollection"));
+      scene.addChild(rootNode, doorsNode);
+      int windowsNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("windows")
+          .extra("type", "windowCollection"));
+      scene.addChild(rootNode, windowsNode);
+      int lightsNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("lights")
+          .extra("type", "lightCollection"));
+      scene.addChild(rootNode, lightsNode);
+      exportSpecialFurniture(scene, doorsNode, windowsNode, lightsNode, tempDir, exported);
+
+      int furnitureNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name("furniture")
+          .extra("type", "furnitureCollection"));
+      scene.addChild(rootNode, furnitureNode);
+      exportFurniture(scene, furnitureNode, tempDir, exported);
+
+      scene.setSceneRoot(rootNode);
+      new GlbWriter().write(scene, output, options);
+    } finally {
+      deleteRecursively(tempDir);
+    }
+  }
+
+  private void exportRooms(GltfScene scene,
+                           int roomsNode,
+                           int floorsNode,
+                           int ceilingsNode,
+                           File tempDir) throws IOException {
+    List<Room> rooms = home.getRooms();
+    for (int i = 0; i < rooms.size(); i++) {
+      Room room = rooms.get(i);
+      String roomIdText = roomIdText(room, i + 1);
+      String roomName = nonEmpty(room.getName(), "Room " + (i + 1));
+      int roomNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name(prefixedName("room", roomIdText + "_" + roomName))
+          .extra("type", "room")
+          .extra("roomName", roomName)
+          .extra("roomIdText", roomIdText)
+          .extra("sweetHome3dId", room.getId()));
+      scene.addChild(roomsNode, roomNode);
+
+      if (room.isFloorVisible()) {
+        GltfScene.Mesh floorMesh = RoomMeshBuilder.createFloorMesh(room, home, tempDir, options);
+        int floorNode = scene.addNode(new GltfScene.NodeBuilder()
+            .name(prefixedName("floor", roomIdText + "_" + roomName))
+            .mesh(scene.addMesh(floorMesh))
+            .extra("type", "floor")
+            .extra("roomName", roomName)
+            .extra("roomIdText", roomIdText)
+            .extra("sweetHome3dId", room.getId()));
+        scene.addChild(floorsNode, floorNode);
+      }
+
+      if (room.isCeilingVisible()) {
+        GltfScene.Mesh ceilingMesh = RoomMeshBuilder.createCeilingMesh(room, options);
+        int ceilingNode = scene.addNode(new GltfScene.NodeBuilder()
+            .name(prefixedName("ceiling", roomIdText + "_" + roomName))
+            .mesh(scene.addMesh(ceilingMesh))
+            .extra("type", "ceiling")
+            .extra("roomName", roomName)
+            .extra("roomIdText", roomIdText)
+            .extra("sweetHome3dId", room.getId()));
+        scene.addChild(ceilingsNode, ceilingNode);
+      }
+    }
+  }
+
+  private void exportWalls(GltfScene scene, int parentNode, File tempDir) throws IOException {
+    int index = 1;
+    for (Wall wall : home.getWalls()) {
+      GltfScene.Mesh mesh = options.useCustomWallExporter
+          ? WallMeshBuilder.createWallMesh(wall, options)
+          : exportSweetHome3DWallMesh(wall, tempDir);
+      int wallNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name(prefixedName("wall", nonEmpty(wall.getId(), String.valueOf(index))))
+          .mesh(scene.addMesh(mesh))
+          .extra("type", "wall")
+          .extra("sweetHome3dId", wall.getId()));
+      scene.addChild(parentNode, wallNode);
+      index++;
+    }
+  }
+
+  private GltfScene.Mesh exportSweetHome3DWallMesh(Wall wall, File tempDir) throws IOException {
+    File objFile = File.createTempFile("wall-", ".obj", tempDir);
+    OBJWriter writer = new OBJWriter(objFile, "Generated by Sweet Home 3D GLB Exporter", -1);
+    try {
+      writer.writeNode(new Wall3D(wall, home, true, true),
+          safeObjName(nonEmpty(wall.getId(), "wall")));
+    } finally {
+      writer.close();
+    }
+
+    GltfScene.Mesh mesh = new ObjToGltfMeshParser(options).parse(objFile,
+        prefixedName("wall", nonEmpty(wall.getId(), "wall")));
+    if (mesh.primitives.isEmpty()) {
+      return WallMeshBuilder.createWallMesh(wall, options);
+    }
+    mesh.name = prefixedName("wall", nonEmpty(wall.getId(), "wall"));
+    return mesh;
+  }
+
+  private void exportSpecialFurniture(GltfScene scene,
+                                      int doorsNode,
+                                      int windowsNode,
+                                      int lightsNode,
+                                      File tempDir,
+                                      Map<HomePieceOfFurniture, Integer> exported) throws IOException {
+    List<HomePieceOfFurniture> allFurniture = home.getFurniture();
+    for (HomePieceOfFurniture piece : allFurniture) {
+      exportSpecialFurniture(scene, piece, doorsNode, windowsNode, lightsNode, tempDir, exported);
+    }
+  }
+
+  private void exportSpecialFurniture(GltfScene scene,
+                                      HomePieceOfFurniture piece,
+                                      int doorsNode,
+                                      int windowsNode,
+                                      int lightsNode,
+                                      File tempDir,
+                                      Map<HomePieceOfFurniture, Integer> exported) throws IOException {
+    if (piece instanceof HomeFurnitureGroup) {
+      for (HomePieceOfFurniture child : ((HomeFurnitureGroup) piece).getFurniture()) {
+        exportSpecialFurniture(scene, child, doorsNode, windowsNode, lightsNode, tempDir, exported);
+      }
+    } else if (piece instanceof HomeLight) {
+      exportSimplePiece(scene, lightsNode, piece, "light", tempDir, exported);
+    } else if (piece instanceof HomeDoorOrWindow) {
+      String prefix = isWindow((HomeDoorOrWindow) piece) ? "window" : "door";
+      exportSimplePiece(scene, "window".equals(prefix) ? windowsNode : doorsNode, piece, prefix, tempDir, exported);
+    }
+  }
+
+  private void exportFurniture(GltfScene scene,
+                               int parentNode,
+                               File tempDir,
+                               Map<HomePieceOfFurniture, Integer> exported) throws IOException {
+    List<HomePieceOfFurniture> furniture = home.getFurniture();
+    for (HomePieceOfFurniture piece : furniture) {
+      exportPiece(scene, parentNode, piece, tempDir, exported);
+    }
+  }
+
+  private int exportPiece(GltfScene scene,
+                          int parentNode,
+                          HomePieceOfFurniture piece,
+                          File tempDir,
+                          Map<HomePieceOfFurniture, Integer> exported) throws IOException {
+    Integer existing = exported.get(piece);
+    if (existing != null) {
+      return existing.intValue();
+    }
+
+    if (!piece.isVisible()) {
+      return -1;
+    }
+
+    if (isSpecialFurniture(piece)) {
+      return -1;
+    }
+
+    String name = nonEmpty(piece.getName(), "Furniture");
+    if (piece instanceof HomeFurnitureGroup) {
+      HomeFurnitureGroup group = (HomeFurnitureGroup) piece;
+      if (!containsRegularFurniture(group)) {
+        return -1;
+      }
+      int groupNode = scene.addNode(new GltfScene.NodeBuilder()
+          .name(prefixedName("furniture", name))
+          .extra("type", "furnitureGroup")
+          .extra("sweetHome3dId", group.getId()));
+      scene.addChild(parentNode, groupNode);
+      exported.put(piece, Integer.valueOf(groupNode));
+
+      for (HomePieceOfFurniture child : group.getFurniture()) {
+        exportPiece(scene, groupNode, child, tempDir, exported);
+      }
+      return groupNode;
+    }
+
+    return exportSimplePiece(scene, parentNode, piece, "furniture", tempDir, exported);
+  }
+
+  private int exportSimplePiece(GltfScene scene,
+                                int parentNode,
+                                HomePieceOfFurniture piece,
+                                String prefix,
+                                File tempDir,
+                                Map<HomePieceOfFurniture, Integer> exported) throws IOException {
+    Integer existing = exported.get(piece);
+    if (existing != null) {
+      return existing.intValue();
+    }
+    if (!piece.isVisible()) {
+      return -1;
+    }
+
+    String name = nonEmpty(piece.getName(), "Furniture");
+    GltfScene.Mesh mesh = exportFurnitureMesh(piece, tempDir);
+    mesh.name = prefixedName(prefix, name);
+    int meshIndex = scene.addMesh(mesh);
+    int pieceNode = scene.addNode(new GltfScene.NodeBuilder()
+        .name(prefixedName(prefix, name))
+        .mesh(meshIndex)
+        .extra("type", prefix)
+        .extra("sweetHome3dId", piece.getId())
+        .extra("catalogId", piece.getCatalogId()));
+    scene.addChild(parentNode, pieceNode);
+    exported.put(piece, Integer.valueOf(pieceNode));
+    return pieceNode;
+  }
+
+  private static boolean isSpecialFurniture(HomePieceOfFurniture piece) {
+    return piece instanceof HomeLight || piece instanceof HomeDoorOrWindow;
+  }
+
+  private static boolean containsRegularFurniture(HomeFurnitureGroup group) {
+    for (HomePieceOfFurniture child : group.getFurniture()) {
+      if (child instanceof HomeFurnitureGroup) {
+        if (containsRegularFurniture((HomeFurnitureGroup) child)) {
+          return true;
+        }
+      } else if (!isSpecialFurniture(child) && child.isVisible()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isWindow(HomeDoorOrWindow piece) {
+    return piece.getElevation() > 0.01f;
+  }
+
+  private GltfScene.Mesh exportFurnitureMesh(HomePieceOfFurniture piece, File tempDir) throws IOException {
+    if (piece.getModel() == null) {
+      return BoxMeshBuilder.createBoxMesh(piece);
+    }
+
+    File objFile = File.createTempFile("piece-", ".obj", tempDir);
+    OBJWriter writer = new OBJWriter(objFile, "Generated by Sweet Home 3D GLB Exporter", -1);
+    try {
+      HomePieceOfFurniture3D piece3D = new HomePieceOfFurniture3D(piece, home, true, true);
+      writer.writeNode(piece3D, safeObjName(nonEmpty(piece.getName(), "Furniture")));
+    } finally {
+      writer.close();
+    }
+
+    GltfScene.Mesh mesh = new ObjToGltfMeshParser(options).parse(objFile, nonEmpty(piece.getName(), "Furniture"));
+    if (mesh.primitives.isEmpty()) {
+      return BoxMeshBuilder.createBoxMesh(piece);
+    }
+    return mesh;
+  }
+
+  private static String roomIdText(Room room, int index) {
+    String id = objectProperty(room, "glbId");
+    if (id == null) {
+      id = objectProperty(room, "presetId");
+    }
+    if (id == null) {
+      id = objectProperty(room, "idText");
+    }
+    if (id == null) {
+      id = room.getId();
+    }
+    return nonEmpty(id, "room-" + index);
+  }
+
+  private static String objectProperty(HomeObject object, String propertyName) {
+    Object value = object.getProperty(propertyName);
+    return value != null ? String.valueOf(value) : null;
+  }
+
+  static float levelElevation(Level level) {
+    return level != null ? level.getElevation() : 0f;
+  }
+
+  static int colorOrDefault(Integer color, int fallbackRgb) {
+    return color != null ? color.intValue() : fallbackRgb;
+  }
+
+  static String nonEmpty(String value, String fallback) {
+    return value != null && value.trim().length() > 0 ? value.trim() : fallback;
+  }
+
+  static String safeName(String value) {
+    return nonEmpty(value, "unnamed").replaceAll("[^A-Za-z0-9_.-]+", "_");
+  }
+
+  static String prefixedName(String prefix, String value) {
+    return prefix + "_" + safeName(value);
+  }
+
+  private static String safeObjName(String value) {
+    return safeName(value).replace('-', '_').replace('.', '_');
+  }
+
+  private static File createTempDirectory() throws IOException {
+    File base = File.createTempFile("sh3d-glb-", "");
+    if (!base.delete() || !base.mkdirs()) {
+      throw new IOException("Couldn't create temporary directory " + base);
+    }
+    return base;
+  }
+
+  private static void deleteRecursively(File file) {
+    if (file == null || !file.exists()) {
+      return;
+    }
+    File[] children = file.listFiles();
+    if (children != null) {
+      for (File child : children) {
+        deleteRecursively(child);
+      }
+    }
+    file.delete();
+  }
+}

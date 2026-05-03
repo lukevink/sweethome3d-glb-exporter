@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+
+# Java build output
+/build/
+*.class
+
+# Packaged release artifact
+/dist/*
+!/dist/
+!/dist/SweetHome3D-GLB-Exporter.sh3p
+
+# Generated exports
+*.glb
+*.gltf
+*.bin
+
+# Extracted/generated texture assets
+texture_*.png
+
+# Node tooling used by local validation scripts
+/node_modules/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*.swo
