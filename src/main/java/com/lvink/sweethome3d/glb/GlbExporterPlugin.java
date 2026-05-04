@@ -93,8 +93,13 @@ public class GlbExporterPlugin extends Plugin {
       }
 
       Frame owner = getOwnerFrame();
+      if (owner != null) {
+        owner.toFront();
+      }
+
       FileDialog dialog = new FileDialog(owner, options.isSeparateGltf() ? "Export to glTF" : "Export to GLB", FileDialog.SAVE);
       dialog.setFile(defaultFileName(options.fileExtension()));
+      dialog.setLocationRelativeTo(owner);
       dialog.setVisible(true);
 
       String file = dialog.getFile();
@@ -169,6 +174,16 @@ public class GlbExporterPlugin extends Plugin {
       Window window = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
       if (window instanceof Frame) {
         return (Frame) window;
+      }
+      window = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow();
+      if (window instanceof Frame) {
+        return (Frame) window;
+      }
+      Frame[] frames = Frame.getFrames();
+      for (int i = frames.length - 1; i >= 0; i--) {
+        if (frames[i] != null && frames[i].isVisible()) {
+          return frames[i];
+        }
       }
       return JOptionPane.getRootFrame();
     }
