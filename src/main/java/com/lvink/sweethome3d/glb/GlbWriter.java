@@ -296,17 +296,17 @@ class GlbWriter {
 
     Map<String, Object> texture = object();
     texture.put("source", Integer.valueOf(imageIndex));
-    texture.put("sampler", Integer.valueOf(clampSampler(samplers)));
+    texture.put("sampler", Integer.valueOf(repeatSampler(samplers)));
     int textureIndex = textures.size();
     textures.add(texture);
     return textureIndex;
   }
 
-  private int clampSampler(List<Map<String, Object>> samplers) {
+  private int repeatSampler(List<Map<String, Object>> samplers) {
     if (samplers.isEmpty()) {
       Map<String, Object> sampler = object();
-      sampler.put("wrapS", Integer.valueOf(33071));
-      sampler.put("wrapT", Integer.valueOf(33071));
+      sampler.put("wrapS", Integer.valueOf(10497));
+      sampler.put("wrapT", Integer.valueOf(10497));
       sampler.put("magFilter", Integer.valueOf(9729));
       sampler.put("minFilter", Integer.valueOf(9729));
       samplers.add(sampler);

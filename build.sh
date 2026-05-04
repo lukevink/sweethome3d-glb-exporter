@@ -32,6 +32,7 @@ fi
 
 cp "$ROOT_DIR/src/main/resources/ApplicationPlugin.properties" "$CLASSES_DIR/ApplicationPlugin.properties"
 
+rm -f "$DIST_DIR/SweetHome3D-GLB-Exporter.sh3p"
 (cd "$CLASSES_DIR" && zip -qr "$DIST_DIR/SweetHome3D-GLB-Exporter.sh3p" .)
 
 echo "$DIST_DIR/SweetHome3D-GLB-Exporter.sh3p"

@@ -6,15 +6,13 @@ class ExportOptions {
     GLTF_SEPARATE
   }
 
-  static final ExportOptions DEFAULT = new ExportOptions(false, false, OutputFormat.GLB);
+  static final ExportOptions DEFAULT = new ExportOptions(false, OutputFormat.GLB);
 
   final boolean optimizeSizeAndPerformance;
-  final boolean useCustomWallExporter;
   final OutputFormat outputFormat;
 
-  ExportOptions(boolean optimizeSizeAndPerformance, boolean useCustomWallExporter, OutputFormat outputFormat) {
+  ExportOptions(boolean optimizeSizeAndPerformance, OutputFormat outputFormat) {
     this.optimizeSizeAndPerformance = optimizeSizeAndPerformance;
-    this.useCustomWallExporter = useCustomWallExporter;
     this.outputFormat = outputFormat != null ? outputFormat : OutputFormat.GLB;
   }
 

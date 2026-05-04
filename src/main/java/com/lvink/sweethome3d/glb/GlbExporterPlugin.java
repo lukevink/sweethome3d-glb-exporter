@@ -109,8 +109,6 @@ public class GlbExporterPlugin extends Plugin {
     private ExportOptions chooseExportOptions() {
       JCheckBox optimize = new JCheckBox("Optimize size and performance");
       optimize.setToolTipText("Resize embedded textures to 512 x 512 and write importer-friendly compact data.");
-      JCheckBox customWalls = new JCheckBox("Use custom wall exporter");
-      customWalls.setToolTipText("Use the experimental grouped wall block exporter. Leave unchecked to use Sweet Home 3D wall geometry with door/window cutouts.");
 
       JRadioButton glb = new JRadioButton("GLB, everything contained", true);
       JRadioButton gltf = new JRadioButton("glTF, split into .gltf, .bin, and textures");
@@ -124,7 +122,6 @@ public class GlbExporterPlugin extends Plugin {
 
       JPanel checkPanel = new JPanel(new GridLayout(0, 1));
       checkPanel.add(optimize);
-      checkPanel.add(customWalls);
 
       JPanel panel = new JPanel(new BorderLayout(0, 8));
       panel.add(new JLabel("Export options"), BorderLayout.NORTH);
@@ -140,7 +137,6 @@ public class GlbExporterPlugin extends Plugin {
       }
       return new ExportOptions(
           optimize.isSelected(),
-          customWalls.isSelected(),
           gltf.isSelected() ? ExportOptions.OutputFormat.GLTF_SEPARATE : ExportOptions.OutputFormat.GLB);
     }
 
@@ -178,19 +174,7 @@ public class GlbExporterPlugin extends Plugin {
     }
 
     private String defaultFileName(String extension) {
-      String homeName = getHome().getName();
-      if (homeName == null || homeName.trim().length() == 0) {
-        homeName = "SweetHome3D";
-      }
-      homeName = homeName.trim().replace('\\', '/');
-      int slashIndex = homeName.lastIndexOf('/');
-      if (slashIndex >= 0) {
-        homeName = homeName.substring(slashIndex + 1);
-      }
-      if (homeName.toLowerCase().endsWith(".sh3d")) {
-        homeName = homeName.substring(0, homeName.length() - ".sh3d".length());
-      }
-      return homeName.replaceAll("[\\\\/:*?\"<>|]+", "_") + extension;
+      return HomeGlbExporter.safeName(HomeGlbExporter.projectName(getHome().getName())) + extension;
     }
 
     private File ensureExtension(File file, String extension) {

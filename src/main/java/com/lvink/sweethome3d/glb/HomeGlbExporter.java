@@ -36,9 +36,11 @@ public class HomeGlbExporter {
     File tempDir = createTempDirectory();
     try {
       GltfScene scene = new GltfScene();
+      String projectName = projectName(home.getName());
       int rootNode = scene.addNode(new GltfScene.NodeBuilder()
-          .name(nonEmpty(home.getName(), "Sweet Home 3D"))
-          .extra("type", "home"));
+          .name(safeName(projectName))
+          .extra("type", "home")
+          .extra("projectName", projectName));
 
       int roomsNode = scene.addNode(new GltfScene.NodeBuilder()
           .name("rooms")
@@ -101,6 +103,10 @@ public class HomeGlbExporter {
       int roomNode = scene.addNode(new GltfScene.NodeBuilder()
           .name(prefixedName("room", roomIdText + "_" + roomName))
           .extra("type", "room")
+          .extra("haEntity", objectProperty(room, "haEntity"))
+          .extra("haTapAction", objectProperty(room, "haTapAction"))
+          .extra("haService", objectProperty(room, "haService"))
+          .extra("haTargetEntity", objectProperty(room, "haTargetEntity"))
           .extra("roomName", roomName)
           .extra("roomIdText", roomIdText)
           .extra("sweetHome3dId", room.getId()));
@@ -135,9 +141,7 @@ public class HomeGlbExporter {
   private void exportWalls(GltfScene scene, int parentNode, File tempDir) throws IOException {
     int index = 1;
     for (Wall wall : home.getWalls()) {
-      GltfScene.Mesh mesh = options.useCustomWallExporter
-          ? WallMeshBuilder.createWallMesh(wall, options)
-          : exportSweetHome3DWallMesh(wall, tempDir);
+      GltfScene.Mesh mesh = exportSweetHome3DWallMesh(wall, tempDir);
       int wallNode = scene.addNode(new GltfScene.NodeBuilder()
           .name(prefixedName("wall", nonEmpty(wall.getId(), String.valueOf(index))))
           .mesh(scene.addMesh(mesh))
@@ -160,9 +164,6 @@ public class HomeGlbExporter {
 
     GltfScene.Mesh mesh = new ObjToGltfMeshParser(options).parse(objFile,
         prefixedName("wall", nonEmpty(wall.getId(), "wall")));
-    if (mesh.primitives.isEmpty()) {
-      return WallMeshBuilder.createWallMesh(wall, options);
-    }
     mesh.name = prefixedName("wall", nonEmpty(wall.getId(), "wall"));
     return mesh;
   }
@@ -191,7 +192,7 @@ public class HomeGlbExporter {
         exportSpecialFurniture(scene, child, doorsNode, windowsNode, lightsNode, tempDir, exported);
       }
     } else if (piece instanceof HomeLight) {
-      exportSimplePiece(scene, lightsNode, piece, "light", tempDir, exported);
+      exportLightPiece(scene, lightsNode, piece, tempDir, exported);
     } else if (piece instanceof HomeDoorOrWindow) {
       String prefix = isWindow((HomeDoorOrWindow) piece) ? "window" : "door";
       exportSimplePiece(scene, "window".equals(prefix) ? windowsNode : doorsNode, piece, prefix, tempDir, exported);
@@ -277,6 +278,38 @@ public class HomeGlbExporter {
     return pieceNode;
   }
 
+  private int exportLightPiece(GltfScene scene,
+                               int parentNode,
+                               HomePieceOfFurniture piece,
+                               File tempDir,
+                               Map<HomePieceOfFurniture, Integer> exported) throws IOException {
+    Integer existing = exported.get(piece);
+    if (existing != null) {
+      return existing.intValue();
+    }
+    if (!piece.isVisible()) {
+      return -1;
+    }
+
+    LightMetadata lightMetadata = lightMetadata(piece);
+    GltfScene.Mesh mesh = exportFurnitureMesh(piece, tempDir);
+    mesh.name = prefixedName("light", lightMetadata.exportName);
+    int meshIndex = scene.addMesh(mesh);
+    GltfScene.NodeBuilder nodeBuilder = new GltfScene.NodeBuilder()
+        .name(prefixedName("light", lightMetadata.exportName))
+        .mesh(meshIndex)
+        .extra("type", "light")
+        .extra("haEntity", objectProperty(piece, "haEntity"))
+        .extra("lightCategory", lightMetadata.category)
+        .extra("ceilingLight", Boolean.valueOf(lightMetadata.ceilingLight))
+        .extra("sweetHome3dId", piece.getId())
+        .extra("catalogId", piece.getCatalogId());
+    int pieceNode = scene.addNode(nodeBuilder);
+    scene.addChild(parentNode, pieceNode);
+    exported.put(piece, Integer.valueOf(pieceNode));
+    return pieceNode;
+  }
+
   private static boolean isSpecialFurniture(HomePieceOfFurniture piece) {
     return piece instanceof HomeLight || piece instanceof HomeDoorOrWindow;
   }
@@ -296,6 +329,66 @@ public class HomeGlbExporter {
 
   private static boolean isWindow(HomeDoorOrWindow piece) {
     return piece.getElevation() > 0.01f;
+  }
+
+  private static LightMetadata lightMetadata(HomePieceOfFurniture piece) {
+    String rawName = nonEmpty(piece.getName(), "Light");
+    String customCategory = normalizeLightCategory(objectProperty(piece, "glbLightType"));
+    if (customCategory == null) {
+      customCategory = normalizeLightCategory(objectProperty(piece, "lightType"));
+    }
+
+    String strippedName = stripLightMarker(rawName);
+    String inferredCategory = inferredLightCategory(rawName);
+    String category = customCategory != null ? customCategory : inferredCategory;
+    if (category == null) {
+      category = "standard";
+    }
+
+    String exportName = strippedName != null ? strippedName : rawName;
+    return new LightMetadata(exportName, category, "ceilinglight".equals(category));
+  }
+
+  private static String inferredLightCategory(String name) {
+    String normalized = normalizeLightCategory(name);
+    if (normalized == null) {
+      return null;
+    }
+    if (normalized.startsWith("ceilinglight")) {
+      return "ceilinglight";
+    }
+    return null;
+  }
+
+  private static String stripLightMarker(String name) {
+    if (name == null) {
+      return null;
+    }
+    String[] prefixes = new String[] {
+        "ceilinglight.",
+        "ceilinglight_",
+        "ceilinglight-",
+        "ceilinglight:",
+        "ceiling_light.",
+        "ceiling_light_",
+        "ceiling_light-",
+        "ceiling_light:"
+    };
+    String lowerName = name.toLowerCase();
+    for (String prefix : prefixes) {
+      if (lowerName.startsWith(prefix)) {
+        return name.substring(prefix.length());
+      }
+    }
+    return null;
+  }
+
+  private static String normalizeLightCategory(String value) {
+    if (value == null) {
+      return null;
+    }
+    String normalized = value.trim().toLowerCase().replaceAll("[^a-z0-9]+", "");
+    return normalized.length() > 0 ? normalized : null;
   }
 
   private GltfScene.Mesh exportFurnitureMesh(HomePieceOfFurniture piece, File tempDir) throws IOException {
@@ -358,6 +451,18 @@ public class HomeGlbExporter {
     return prefix + "_" + safeName(value);
   }
 
+  static String projectName(String homeName) {
+    String projectName = nonEmpty(homeName, "SweetHome3D").replace('\\', '/');
+    int slashIndex = projectName.lastIndexOf('/');
+    if (slashIndex >= 0) {
+      projectName = projectName.substring(slashIndex + 1);
+    }
+    if (projectName.toLowerCase().endsWith(".sh3d")) {
+      projectName = projectName.substring(0, projectName.length() - ".sh3d".length());
+    }
+    return nonEmpty(projectName, "SweetHome3D");
+  }
+
   private static String safeObjName(String value) {
     return safeName(value).replace('-', '_').replace('.', '_');
   }
@@ -381,5 +486,17 @@ public class HomeGlbExporter {
       }
     }
     file.delete();
+  }
+
+  private static class LightMetadata {
+    final String exportName;
+    final String category;
+    final boolean ceilingLight;
+
+    LightMetadata(String exportName, String category, boolean ceilingLight) {
+      this.exportName = exportName;
+      this.category = category;
+      this.ceilingLight = ceilingLight;
+    }
   }
 }
