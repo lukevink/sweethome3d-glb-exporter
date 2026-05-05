@@ -9,15 +9,21 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 
 class TextureImageReader {
-  static byte[] readPng(File file) throws IOException {
-    return readPng(file, ExportOptions.DEFAULT);
+  static TextureImage readTexture(File file) throws IOException {
+    return readTexture(file, ExportOptions.DEFAULT);
   }
 
-  static byte[] readPng(File file, ExportOptions options) throws IOException {
+  static TextureImage readTexture(File file, ExportOptions options) throws IOException {
     if (file == null || !file.isFile()) {
       return null;
     }
@@ -25,14 +31,14 @@ class TextureImageReader {
     if (image == null) {
       return null;
     }
-    return writePng(optimizeImage(image, options));
+    return encodeTexture(optimizeImage(image, options));
   }
 
-  static byte[] readPng(HomeTexture texture) throws IOException {
-    return readPng(texture, ExportOptions.DEFAULT);
+  static TextureImage readTexture(HomeTexture texture) throws IOException {
+    return readTexture(texture, ExportOptions.DEFAULT);
   }
 
-  static byte[] readPng(HomeTexture texture, ExportOptions options) throws IOException {
+  static TextureImage readTexture(HomeTexture texture, ExportOptions options) throws IOException {
     if (texture == null || texture.getImage() == null) {
       return null;
     }
@@ -43,7 +49,7 @@ class TextureImageReader {
       if (image == null) {
         return null;
       }
-      return writePng(optimizeImage(image, options));
+      return encodeTexture(optimizeImage(image, options));
     } finally {
       in.close();
     }
@@ -72,9 +78,61 @@ class TextureImageReader {
     return resized;
   }
 
+  private static TextureImage encodeTexture(BufferedImage image) throws IOException {
+    boolean hasAlpha = image.getColorModel().hasAlpha();
+    byte[] bytes = hasAlpha ? writePng(image) : writeJpeg(image);
+    String mimeType = hasAlpha ? "image/png" : "image/jpeg";
+    String extension = hasAlpha ? "png" : "jpg";
+    return new TextureImage(bytes, mimeType, extension, digest(bytes));
+  }
+
   private static byte[] writePng(BufferedImage image) throws IOException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     ImageIO.write(image, "png", out);
     return out.toByteArray();
+  }
+
+  private static byte[] writeJpeg(BufferedImage image) throws IOException {
+    BufferedImage rgbImage = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
+    Graphics2D graphics = rgbImage.createGraphics();
+    try {
+      graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+      graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+      graphics.drawImage(image, 0, 0, null);
+    } finally {
+      graphics.dispose();
+    }
+
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+    MemoryCacheImageOutputStream output = new MemoryCacheImageOutputStream(out);
+    try {
+      writer.setOutput(output);
+      ImageWriteParam params = writer.getDefaultWriteParam();
+      if (params.canWriteCompressed()) {
+        params.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+        params.setCompressionQuality(0.82f);
+      }
+      writer.write(null, new IIOImage(rgbImage, null, null), params);
+      output.flush();
+      return out.toByteArray();
+    } finally {
+      writer.dispose();
+      output.close();
+    }
+  }
+
+  private static String digest(byte[] bytes) throws IOException {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      byte[] hash = digest.digest(bytes);
+      StringBuilder builder = new StringBuilder(hash.length * 2);
+      for (byte value : hash) {
+        builder.append(String.format("%02x", Integer.valueOf(value & 0xff)));
+      }
+      return builder.toString();
+    } catch (NoSuchAlgorithmException ex) {
+      throw new IOException("Couldn't hash texture bytes", ex);
+    }
   }
 }

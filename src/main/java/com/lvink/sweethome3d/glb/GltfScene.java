@@ -79,6 +79,6 @@ public class GltfScene {
     int materialRgb = 0xcccccc;
     float alpha = 1f;
     boolean doubleSided;
-    byte[] texturePng;
+    TextureImage textureImage;
   }
 }

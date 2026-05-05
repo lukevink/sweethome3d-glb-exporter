@@ -14,6 +14,28 @@ import java.util.Map;
 class ObjToGltfMeshParser {
   private final ExportOptions options;
 
+  static class ParsedMesh {
+    final String name;
+    final GltfScene.Mesh flattenedMesh;
+    final List<MeshPart> parts;
+
+    ParsedMesh(String name, GltfScene.Mesh flattenedMesh, List<MeshPart> parts) {
+      this.name = name;
+      this.flattenedMesh = flattenedMesh;
+      this.parts = parts;
+    }
+  }
+
+  static class MeshPart {
+    final String name;
+    final GltfScene.Mesh mesh;
+
+    MeshPart(String name, GltfScene.Mesh mesh) {
+      this.name = name;
+      this.mesh = mesh;
+    }
+  }
+
   ObjToGltfMeshParser() {
     this(ExportOptions.DEFAULT);
   }
@@ -23,12 +45,17 @@ class ObjToGltfMeshParser {
   }
 
   GltfScene.Mesh parse(File objFile, String meshName) throws IOException {
+    return parseStructured(objFile, meshName).flattenedMesh;
+  }
+
+  ParsedMesh parseStructured(File objFile, String meshName) throws IOException {
     List<float[]> positions = new ArrayList<float[]>();
     List<float[]> normals = new ArrayList<float[]>();
     List<float[]> texCoords = new ArrayList<float[]>();
     Map<String, Material> materials = new MtlParser(options).parseReferencedMaterials(objFile);
-    Map<String, PrimitiveBuilder> primitiveBuilders = new LinkedHashMap<String, PrimitiveBuilder>();
+    Map<String, Map<String, PrimitiveBuilder>> partBuilders = new LinkedHashMap<String, Map<String, PrimitiveBuilder>>();
     String currentMaterial = "default";
+    String currentPart = meshName;
 
     BufferedReader reader = new BufferedReader(new FileReader(objFile));
     try {
@@ -45,14 +72,21 @@ class ObjToGltfMeshParser {
           normals.add(new float[] {parseFloat(parts[1]), parseFloat(parts[2]), parseFloat(parts[3])});
         } else if ("vt".equals(parts[0]) && parts.length >= 3) {
           texCoords.add(new float[] {parseFloat(parts[1]), parseFloat(parts[2])});
+        } else if (("o".equals(parts[0]) || "g".equals(parts[0])) && parts.length >= 2) {
+          currentPart = normalizePartName(joinParts(parts, 1), meshName);
         } else if ("usemtl".equals(parts[0]) && parts.length >= 2) {
           currentMaterial = parts[1];
         } else if ("f".equals(parts[0]) && parts.length >= 4) {
-          PrimitiveBuilder builder = primitiveBuilders.get(currentMaterial);
+          Map<String, PrimitiveBuilder> materialBuilders = partBuilders.get(currentPart);
+          if (materialBuilders == null) {
+            materialBuilders = new LinkedHashMap<String, PrimitiveBuilder>();
+            partBuilders.put(currentPart, materialBuilders);
+          }
+          PrimitiveBuilder builder = materialBuilders.get(currentMaterial);
           if (builder == null) {
             Material material = materials.get(currentMaterial);
             builder = new PrimitiveBuilder(material != null ? material : Material.DEFAULT);
-            primitiveBuilders.put(currentMaterial, builder);
+            materialBuilders.put(currentMaterial, builder);
           }
           addFace(builder, parts, positions, normals, texCoords);
         }
@@ -61,12 +95,25 @@ class ObjToGltfMeshParser {
       reader.close();
     }
 
-    GltfScene.Mesh mesh = new GltfScene.Mesh();
-    mesh.name = meshName;
-    for (PrimitiveBuilder builder : primitiveBuilders.values()) {
-      mesh.primitives.add(builder.build());
+    List<MeshPart> meshParts = new ArrayList<MeshPart>();
+    GltfScene.Mesh flattenedMesh = new GltfScene.Mesh();
+    flattenedMesh.name = meshName;
+    for (Map.Entry<String, Map<String, PrimitiveBuilder>> partEntry : partBuilders.entrySet()) {
+      GltfScene.Mesh partMesh = new GltfScene.Mesh();
+      partMesh.name = partEntry.getKey();
+      for (PrimitiveBuilder builder : partEntry.getValue().values()) {
+        GltfScene.Primitive primitive = builder.build();
+        partMesh.primitives.add(primitive);
+        flattenedMesh.primitives.add(primitive);
+      }
+      if (!partMesh.primitives.isEmpty()) {
+        meshParts.add(new MeshPart(partEntry.getKey(), partMesh));
+      }
     }
-    return mesh;
+    if (meshParts.isEmpty()) {
+      meshParts.add(new MeshPart(meshName, flattenedMesh));
+    }
+    return new ParsedMesh(meshName, flattenedMesh, meshParts);
   }
 
   private void addFace(PrimitiveBuilder builder,
@@ -107,6 +154,25 @@ class ObjToGltfMeshParser {
 
   private static float parseFloat(String value) {
     return Float.parseFloat(value);
+  }
+
+  private static String joinParts(String[] values, int start) {
+    StringBuilder builder = new StringBuilder();
+    for (int i = start; i < values.length; i++) {
+      if (builder.length() > 0) {
+        builder.append(' ');
+      }
+      builder.append(values[i]);
+    }
+    return builder.toString();
+  }
+
+  private static String normalizePartName(String value, String fallback) {
+    String trimmed = value != null ? value.trim() : "";
+    if (trimmed.length() == 0 || "default".equalsIgnoreCase(trimmed)) {
+      return fallback;
+    }
+    return trimmed;
   }
 
   private static class VertexRef {
@@ -160,7 +226,7 @@ class ObjToGltfMeshParser {
       primitive.indices = toIntArray(indices);
       primitive.materialRgb = material.rgb;
       primitive.alpha = material.alpha;
-      primitive.texturePng = material.texturePng;
+      primitive.textureImage = material.textureImage;
       if (isDefaultNormals(primitive.normals)) {
         computeNormals(primitive);
       }
@@ -240,17 +306,17 @@ class ObjToGltfMeshParser {
     static final Material DEFAULT = new Material(0xcccccc, 1f);
     int rgb;
     float alpha;
-    byte[] texturePng;
+    TextureImage textureImage;
 
     Material(int rgb, float alpha) {
       this.rgb = rgb;
       this.alpha = alpha;
     }
 
-    Material(int rgb, float alpha, byte[] texturePng) {
+    Material(int rgb, float alpha, TextureImage textureImage) {
       this.rgb = rgb;
       this.alpha = alpha;
-      this.texturePng = texturePng;
+      this.textureImage = textureImage;
     }
   }
 
@@ -287,7 +353,7 @@ class ObjToGltfMeshParser {
       String current = null;
       int rgb = 0xcccccc;
       float alpha = 1f;
-      byte[] texturePng = null;
+      TextureImage textureImage = null;
 
       BufferedReader reader = new BufferedReader(new FileReader(mtlFile));
       try {
@@ -301,12 +367,12 @@ class ObjToGltfMeshParser {
           String command = parts[0].toLowerCase(Locale.US);
           if ("newmtl".equals(command) && parts.length >= 2) {
             if (current != null) {
-              materials.put(current, new Material(rgb, alpha, texturePng));
+              materials.put(current, new Material(rgb, alpha, textureImage));
             }
             current = parts[1];
             rgb = 0xcccccc;
             alpha = 1f;
-            texturePng = null;
+            textureImage = null;
           } else if ("kd".equals(command) && parts.length >= 4) {
             int r = clampColor(parseFloat(parts[1]));
             int g = clampColor(parseFloat(parts[2]));
@@ -317,7 +383,7 @@ class ObjToGltfMeshParser {
           } else if ("tr".equals(command) && parts.length >= 2) {
             alpha = 1f - clamp01(parseFloat(parts[1]));
           } else if ("map_kd".equals(command) && parts.length >= 2) {
-            texturePng = readTexturePng(mtlFile, line.substring(parts[0].length()).trim(), options);
+            textureImage = readTexture(mtlFile, line.substring(parts[0].length()).trim(), options);
           }
         }
       } finally {
@@ -325,17 +391,17 @@ class ObjToGltfMeshParser {
       }
 
       if (current != null) {
-        materials.put(current, new Material(rgb, alpha, texturePng));
+        materials.put(current, new Material(rgb, alpha, textureImage));
       }
       return materials;
     }
 
-    private static byte[] readTexturePng(File mtlFile, String textureName, ExportOptions options) throws IOException {
+    private static TextureImage readTexture(File mtlFile, String textureName, ExportOptions options) throws IOException {
       File textureFile = new File(textureName);
       if (!textureFile.isAbsolute()) {
         textureFile = new File(mtlFile.getParentFile(), textureName);
       }
-      return TextureImageReader.readPng(textureFile, options);
+      return TextureImageReader.readTexture(textureFile, options);
     }
 
     private static int clampColor(float value) {

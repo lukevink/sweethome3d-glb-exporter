@@ -8,6 +8,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,8 @@ class GlbWriter {
     List<Map<String, Object>> textures = new ArrayList<Map<String, Object>>();
     List<Map<String, Object>> samplers = new ArrayList<Map<String, Object>>();
     List<Map<String, Object>> meshes = new ArrayList<Map<String, Object>>();
+    Map<String, Integer> textureCache = new HashMap<String, Integer>();
+    Map<String, Integer> materialCache = new HashMap<String, Integer>();
 
     for (GltfScene.Mesh mesh : scene.meshes) {
       Map<String, Object> meshJson = object();
@@ -56,7 +60,7 @@ class GlbWriter {
         int normalAccessor = addFloatAccessor(binary, bufferViews, accessors,
             primitive.normals, "VEC3", false);
         int texCoordAccessor = -1;
-        boolean hasTexture = primitive.texturePng != null && primitive.texturePng.length > 0;
+        boolean hasTexture = primitive.textureImage != null && primitive.textureImage.bytes != null && primitive.textureImage.bytes.length > 0;
         if (hasTexture && primitive.texCoords != null && primitive.texCoords.length > 0) {
           texCoordAccessor = addFloatAccessor(binary, bufferViews, accessors,
               primitive.texCoords, "VEC2", false);
@@ -68,6 +72,8 @@ class GlbWriter {
             textures,
             samplers,
             materials,
+            textureCache,
+            materialCache,
             primitive,
             options,
             outputDirectory,
@@ -224,20 +230,29 @@ class GlbWriter {
                           List<Map<String, Object>> textures,
                           List<Map<String, Object>> samplers,
                           List<Map<String, Object>> materials,
+                          Map<String, Integer> textureCache,
+                          Map<String, Integer> materialCache,
                           GltfScene.Primitive primitive,
                           ExportOptions options,
                           File outputDirectory,
                           String outputBaseName,
                           int[] imageCounter) throws IOException {
+    String materialKey = materialKey(primitive);
+    Integer cachedMaterial = materialCache.get(materialKey);
+    if (cachedMaterial != null) {
+      return cachedMaterial.intValue();
+    }
+
     Map<String, Object> pbr = object();
     pbr.put("baseColorFactor", colorFactor(primitive.materialRgb, primitive.alpha));
-    if (primitive.texturePng != null && primitive.texturePng.length > 0) {
+    if (primitive.textureImage != null && primitive.textureImage.bytes != null && primitive.textureImage.bytes.length > 0) {
       int textureIndex = addTexture(binary,
           bufferViews,
           images,
           textures,
           samplers,
-          primitive.texturePng,
+          textureCache,
+          primitive.textureImage,
           options,
           outputDirectory,
           outputBaseName,
@@ -259,6 +274,7 @@ class GlbWriter {
     }
     int index = materials.size();
     materials.add(material);
+    materialCache.put(materialKey, Integer.valueOf(index));
     return index;
   }
 
@@ -267,26 +283,32 @@ class GlbWriter {
                          List<Map<String, Object>> images,
                          List<Map<String, Object>> textures,
                          List<Map<String, Object>> samplers,
-                         byte[] png,
+                         Map<String, Integer> textureCache,
+                         TextureImage textureImage,
                          ExportOptions options,
                          File outputDirectory,
                          String outputBaseName,
                          int[] imageCounter) throws IOException {
+    Integer cachedTexture = textureCache.get(textureImage.cacheKey);
+    if (cachedTexture != null) {
+      return cachedTexture.intValue();
+    }
+
     Map<String, Object> image = object();
-    image.put("mimeType", "image/png");
+    image.put("mimeType", textureImage.mimeType);
     if (options.isSeparateGltf()) {
-      String imageName = outputBaseName + "_texture_" + zeroPad(imageCounter[0]++, 3) + ".png";
-      writeBytes(new File(outputDirectory, imageName), png);
+      String imageName = outputBaseName + "_texture_" + zeroPad(imageCounter[0]++, 3) + "." + textureImage.extension;
+      writeBytes(new File(outputDirectory, imageName), textureImage.bytes);
       image.put("uri", imageName);
     } else {
       binary.align(4);
       int offset = binary.size();
-      binary.writeBytes(png);
+      binary.writeBytes(textureImage.bytes);
 
       Map<String, Object> bufferView = object();
       bufferView.put("buffer", Integer.valueOf(0));
       bufferView.put("byteOffset", Integer.valueOf(offset));
-      bufferView.put("byteLength", Integer.valueOf(png.length));
+      bufferView.put("byteLength", Integer.valueOf(textureImage.bytes.length));
       int bufferViewIndex = bufferViews.size();
       bufferViews.add(bufferView);
       image.put("bufferView", Integer.valueOf(bufferViewIndex));
@@ -299,7 +321,21 @@ class GlbWriter {
     texture.put("sampler", Integer.valueOf(repeatSampler(samplers)));
     int textureIndex = textures.size();
     textures.add(texture);
+    textureCache.put(textureImage.cacheKey, Integer.valueOf(textureIndex));
     return textureIndex;
+  }
+
+  private static String materialKey(GltfScene.Primitive primitive) {
+    StringBuilder builder = new StringBuilder();
+    builder.append(primitive.materialRgb)
+        .append('|')
+        .append(primitive.alpha)
+        .append('|')
+        .append(primitive.doubleSided);
+    if (primitive.textureImage != null) {
+      builder.append('|').append(primitive.textureImage.cacheKey);
+    }
+    return builder.toString();
   }
 
   private int repeatSampler(List<Map<String, Object>> samplers) {

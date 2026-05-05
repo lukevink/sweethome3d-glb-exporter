@@ -49,7 +49,7 @@ class RoomMeshBuilder {
         ? HomeGlbExporter.colorOrDefault(room.getFloorColor(), 0xd8d1c3)
         : HomeGlbExporter.colorOrDefault(room.getCeilingColor(), 0xf2f0ea);
     HomeTexture texture = floor ? room.getFloorTexture() : room.getCeilingTexture();
-    primitive.texturePng = TextureImageReader.readPng(texture, options);
+    primitive.textureImage = TextureImageReader.readTexture(texture, options);
     primitive.doubleSided = true;
     float textureWidth = texture != null && texture.getWidth() > 0f ? texture.getWidth() : 100f;
     float textureHeight = texture != null && texture.getHeight() > 0f ? texture.getHeight() : 100f;

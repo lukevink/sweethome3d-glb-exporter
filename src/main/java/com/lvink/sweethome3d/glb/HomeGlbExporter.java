@@ -11,6 +11,7 @@ import com.eteks.sweethome3d.model.HomeObject;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.Level;
 import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.Sash;
 import com.eteks.sweethome3d.model.Wall;
 
 import java.io.File;
@@ -103,6 +104,7 @@ public class HomeGlbExporter {
       int roomNode = scene.addNode(new GltfScene.NodeBuilder()
           .name(prefixedName("room", roomIdText + "_" + roomName))
           .extra("type", "room")
+          .extra("displayName", room.getName())
           .extra("haEntity", objectProperty(room, "haEntity"))
           .extra("haTapAction", objectProperty(room, "haTapAction"))
           .extra("haService", objectProperty(room, "haService"))
@@ -118,6 +120,7 @@ public class HomeGlbExporter {
             .name(prefixedName("floor", roomIdText + "_" + roomName))
             .mesh(scene.addMesh(floorMesh))
             .extra("type", "floor")
+            .extra("displayName", room.getName())
             .extra("roomName", roomName)
             .extra("roomIdText", roomIdText)
             .extra("sweetHome3dId", room.getId()));
@@ -130,6 +133,7 @@ public class HomeGlbExporter {
             .name(prefixedName("ceiling", roomIdText + "_" + roomName))
             .mesh(scene.addMesh(ceilingMesh))
             .extra("type", "ceiling")
+            .extra("displayName", room.getName())
             .extra("roomName", roomName)
             .extra("roomIdText", roomIdText)
             .extra("sweetHome3dId", room.getId()));
@@ -146,6 +150,7 @@ public class HomeGlbExporter {
           .name(prefixedName("wall", nonEmpty(wall.getId(), String.valueOf(index))))
           .mesh(scene.addMesh(mesh))
           .extra("type", "wall")
+          .extra("displayName", wall.getId())
           .extra("sweetHome3dId", wall.getId()));
       scene.addChild(parentNode, wallNode);
       index++;
@@ -188,14 +193,25 @@ public class HomeGlbExporter {
                                       File tempDir,
                                       Map<HomePieceOfFurniture, Integer> exported) throws IOException {
     if (piece instanceof HomeFurnitureGroup) {
-      for (HomePieceOfFurniture child : ((HomeFurnitureGroup) piece).getFurniture()) {
-        exportSpecialFurniture(scene, child, doorsNode, windowsNode, lightsNode, tempDir, exported);
+      HomeFurnitureGroup group = (HomeFurnitureGroup) piece;
+      int lightGroupNode = lightsNode;
+      if (containsLights(group)) {
+        lightGroupNode = scene.addNode(new GltfScene.NodeBuilder()
+            .name(prefixedName("light", nonEmpty(group.getName(), "Group")))
+            .extra("type", "lightGroup")
+            .extra("displayName", group.getName())
+            .extra("sweetHome3dId", group.getId()));
+        scene.addChild(lightsNode, lightGroupNode);
+      }
+      for (HomePieceOfFurniture child : group.getFurniture()) {
+        exportSpecialFurniture(scene, child, doorsNode, windowsNode, lightGroupNode, tempDir, exported);
       }
     } else if (piece instanceof HomeLight) {
       exportLightPiece(scene, lightsNode, piece, tempDir, exported);
     } else if (piece instanceof HomeDoorOrWindow) {
       String prefix = isWindow((HomeDoorOrWindow) piece) ? "window" : "door";
-      exportSimplePiece(scene, "window".equals(prefix) ? windowsNode : doorsNode, piece, prefix, tempDir, exported);
+      exportDoorOrWindowPiece(scene, "window".equals(prefix) ? windowsNode : doorsNode,
+          (HomeDoorOrWindow) piece, prefix, tempDir, exported);
     }
   }
 
@@ -271,9 +287,62 @@ public class HomeGlbExporter {
         .name(prefixedName(prefix, name))
         .mesh(meshIndex)
         .extra("type", prefix)
+        .extra("displayName", name)
         .extra("sweetHome3dId", piece.getId())
         .extra("catalogId", piece.getCatalogId()));
     scene.addChild(parentNode, pieceNode);
+    exported.put(piece, Integer.valueOf(pieceNode));
+    return pieceNode;
+  }
+
+  private int exportDoorOrWindowPiece(GltfScene scene,
+                                      int parentNode,
+                                      HomeDoorOrWindow piece,
+                                      String prefix,
+                                      File tempDir,
+                                      Map<HomePieceOfFurniture, Integer> exported) throws IOException {
+    Integer existing = exported.get(piece);
+    if (existing != null) {
+      return existing.intValue();
+    }
+    if (!piece.isVisible()) {
+      return -1;
+    }
+
+    String name = nonEmpty(piece.getName(), "Furniture");
+    ObjToGltfMeshParser.ParsedMesh parsedMesh = exportFurnitureMeshStructured(piece, tempDir);
+    GltfScene.NodeBuilder nodeBuilder = new GltfScene.NodeBuilder()
+        .name(prefixedName(prefix, name))
+        .extra("type", prefix)
+        .extra("displayName", name)
+        .extra("sweetHome3dId", piece.getId())
+        .extra("catalogId", piece.getCatalogId());
+    addSashExtras(nodeBuilder, piece);
+    int pieceNode = scene.addNode(nodeBuilder);
+    scene.addChild(parentNode, pieceNode);
+
+    if (parsedMesh.parts.size() <= 1) {
+      GltfScene.Mesh mesh = parsedMesh.flattenedMesh;
+      mesh.name = prefixedName(prefix, name);
+      scene.nodes.get(pieceNode).mesh = scene.addMesh(mesh);
+    } else {
+      for (int i = 0; i < parsedMesh.parts.size(); i++) {
+        ObjToGltfMeshParser.MeshPart part = parsedMesh.parts.get(i);
+        String partName = nonEmpty(part.name, "part-" + (i + 1));
+        GltfScene.Mesh mesh = part.mesh;
+        mesh.name = prefixedName(prefix, name + "_" + safeName(partName));
+        int childNode = scene.addNode(new GltfScene.NodeBuilder()
+            .name(prefixedName(prefix, name + "_" + safeName(partName)))
+            .mesh(scene.addMesh(mesh))
+            .extra("type", prefix + "Part")
+            .extra("displayName", partName)
+            .extra("partIndex", Integer.valueOf(i))
+            .extra("partName", partName)
+            .extra("sweetHome3dId", piece.getId()));
+        scene.addChild(pieceNode, childNode);
+      }
+    }
+
     exported.put(piece, Integer.valueOf(pieceNode));
     return pieceNode;
   }
@@ -299,6 +368,7 @@ public class HomeGlbExporter {
         .name(prefixedName("light", lightMetadata.exportName))
         .mesh(meshIndex)
         .extra("type", "light")
+        .extra("displayName", piece.getName())
         .extra("haEntity", objectProperty(piece, "haEntity"))
         .extra("lightCategory", lightMetadata.category)
         .extra("ceilingLight", Boolean.valueOf(lightMetadata.ceilingLight))
@@ -321,6 +391,19 @@ public class HomeGlbExporter {
           return true;
         }
       } else if (!isSpecialFurniture(child) && child.isVisible()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean containsLights(HomeFurnitureGroup group) {
+    for (HomePieceOfFurniture child : group.getFurniture()) {
+      if (child instanceof HomeFurnitureGroup) {
+        if (containsLights((HomeFurnitureGroup) child)) {
+          return true;
+        }
+      } else if (child instanceof HomeLight && child.isVisible()) {
         return true;
       }
     }
@@ -412,6 +495,36 @@ public class HomeGlbExporter {
     return mesh;
   }
 
+  private ObjToGltfMeshParser.ParsedMesh exportFurnitureMeshStructured(HomePieceOfFurniture piece, File tempDir) throws IOException {
+    if (piece.getModel() == null) {
+      GltfScene.Mesh mesh = BoxMeshBuilder.createBoxMesh(piece);
+      return new ObjToGltfMeshParser.ParsedMesh(
+          nonEmpty(piece.getName(), "Furniture"),
+          mesh,
+          java.util.Collections.singletonList(new ObjToGltfMeshParser.MeshPart(nonEmpty(piece.getName(), "Furniture"), mesh)));
+    }
+
+    File objFile = File.createTempFile("piece-", ".obj", tempDir);
+    OBJWriter writer = new OBJWriter(objFile, "Generated by Sweet Home 3D GLB Exporter", -1);
+    try {
+      HomePieceOfFurniture3D piece3D = new HomePieceOfFurniture3D(piece, home, true, true);
+      writer.writeNode(piece3D, safeObjName(nonEmpty(piece.getName(), "Furniture")));
+    } finally {
+      writer.close();
+    }
+
+    ObjToGltfMeshParser.ParsedMesh parsedMesh =
+        new ObjToGltfMeshParser(options).parseStructured(objFile, nonEmpty(piece.getName(), "Furniture"));
+    if (parsedMesh.flattenedMesh.primitives.isEmpty()) {
+      GltfScene.Mesh mesh = BoxMeshBuilder.createBoxMesh(piece);
+      return new ObjToGltfMeshParser.ParsedMesh(
+          nonEmpty(piece.getName(), "Furniture"),
+          mesh,
+          java.util.Collections.singletonList(new ObjToGltfMeshParser.MeshPart(nonEmpty(piece.getName(), "Furniture"), mesh)));
+    }
+    return parsedMesh;
+  }
+
   private static String roomIdText(Room room, int index) {
     String id = objectProperty(room, "glbId");
     if (id == null) {
@@ -448,7 +561,13 @@ public class HomeGlbExporter {
   }
 
   static String prefixedName(String prefix, String value) {
-    return prefix + "_" + safeName(value);
+    String safeValue = safeName(value);
+    String lowerSafeValue = safeValue.toLowerCase();
+    String lowerPrefix = prefix.toLowerCase();
+    if (lowerSafeValue.startsWith(lowerPrefix + ".") || lowerSafeValue.startsWith(lowerPrefix + "_")) {
+      return safeValue;
+    }
+    return prefix + "_" + safeValue;
   }
 
   static String projectName(String homeName) {
@@ -486,6 +605,23 @@ public class HomeGlbExporter {
       }
     }
     file.delete();
+  }
+
+  private static void addSashExtras(GltfScene.NodeBuilder nodeBuilder, HomeDoorOrWindow piece) {
+    Sash[] sashes = piece.getSashes();
+    if (sashes == null) {
+      return;
+    }
+    nodeBuilder.extra("sashCount", Integer.valueOf(sashes.length));
+    for (int i = 0; i < sashes.length; i++) {
+      Sash sash = sashes[i];
+      nodeBuilder
+          .extra("sash." + i + ".xAxis", Float.valueOf(sash.getXAxis()))
+          .extra("sash." + i + ".yAxis", Float.valueOf(sash.getYAxis()))
+          .extra("sash." + i + ".width", Float.valueOf(sash.getWidth()))
+          .extra("sash." + i + ".startAngle", Float.valueOf(sash.getStartAngle()))
+          .extra("sash." + i + ".endAngle", Float.valueOf(sash.getEndAngle()));
+    }
   }
 
   private static class LightMetadata {
