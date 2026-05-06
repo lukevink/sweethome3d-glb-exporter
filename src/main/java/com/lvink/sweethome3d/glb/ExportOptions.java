@@ -6,7 +6,7 @@ class ExportOptions {
     GLTF_SEPARATE
   }
 
-  static final ExportOptions DEFAULT = new ExportOptions(false, OutputFormat.GLB);
+  static final ExportOptions DEFAULT = new ExportOptions(true, OutputFormat.GLB);
 
   final boolean optimizeSizeAndPerformance;
   final OutputFormat outputFormat;

@@ -112,7 +112,7 @@ public class GlbExporterPlugin extends Plugin {
     }
 
     private ExportOptions chooseExportOptions() {
-      JCheckBox optimize = new JCheckBox("Optimize size and performance");
+      JCheckBox optimize = new JCheckBox("Optimize size and performance", true);
       optimize.setToolTipText("Resize embedded textures to 512 x 512 and write importer-friendly compact data.");
 
       JRadioButton glb = new JRadioButton("GLB, everything contained", true);

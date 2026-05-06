@@ -21,7 +21,7 @@ The packaged plugin is committed in this repository:
 
 - `GLB, everything contained`: creates one `.glb` file with embedded geometry and textures.
 - `glTF, split into .gltf, .bin, and textures`: creates a `.gltf` file plus external binary and PNG texture files. This can be easier to inspect and currently works better in some importers.
-- `Optimize size and performance`: resizes textures to a maximum of 512 x 512 pixels.
+- `Optimize size and performance`: resizes textures to a maximum of 512 x 512 pixels. This is enabled by default.
 
 ## Exported Structure
 
